@@ -1,0 +1,2 @@
+.employee-total{align-items:flex-start}.employee-total-info{flex:1;min-width:0}.employee-total-info>strong{display:block;font-size:12px}.charge-list{display:grid;gap:4px;margin-top:7px}.charge-list span{display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:10px}.charge-list em{font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.charge-list b{font-family:'Space Grotesk';font-weight:500}.employee-grand-total{padding-top:1px}
+@media(max-width:760px){.charge-list{max-width:190px}}
