@@ -4,7 +4,17 @@ import db from './db.js';
 import { calculateBill } from './calculations.js';
 
 const app = express();
-app.use(cors());
+const allowedOrigins = new Set([
+  'http://localhost:5173',
+  ...(process.env.CORS_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean),
+  process.env.VERCEL_FRONTEND_URL
+].filter(Boolean));
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+    return callback(new Error('Origin is not allowed by CORS.'));
+  }
+}));
 app.use(express.json());
 const money = (cents) => cents / 100;
 
@@ -68,4 +78,9 @@ app.get('/api/summary/monthly', (req, res) => {
   res.json({ month, total: bills.reduce((sum, b) => sum + b.total, 0), billCount: bills.length, employees: Object.entries(totals).map(([id, amount]) => ({ employee: bills.flatMap((b) => b.participants).find((e) => e.id === Number(id)), amount })).sort((a, b) => b.amount - a.amount) });
 });
 
-app.listen(3001, () => console.log('Office Ledger API running at http://localhost:3001'));
+export default app;
+
+if (process.env.NODE_ENV !== 'test') {
+  const port = Number(process.env.PORT || 3001);
+  app.listen(port, () => console.log(`Office Ledger API running on port ${port}`));
+}

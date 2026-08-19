@@ -4,7 +4,8 @@ import { ArrowLeft, ArrowUpRight, Banknote, CalendarDays, Check, ChevronRight, C
 import './styles.css';
 import './detail-styles.css';
 
-const api = async (path, options) => { const response = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options }); const body = response.status === 204 ? null : await response.json(); if (!response.ok) throw new Error(body?.error || 'Something went wrong.'); return body; };
+const apiBaseUrl = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:3001' : '')).replace(/\/$/, '');
+const api = async (path, options) => { const response = await fetch(`${apiBaseUrl}${path}`, { headers: { 'Content-Type': 'application/json' }, ...options }); const body = response.status === 204 ? null : await response.json(); if (!response.ok) throw new Error(body?.error || 'Something went wrong.'); return body; };
 const money = (value) => `Rs. ${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const today = new Date().toISOString().slice(0, 10);
 
