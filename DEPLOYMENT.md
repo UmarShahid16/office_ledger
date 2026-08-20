@@ -16,6 +16,7 @@ Settings:
 Set these backend environment variables:
 
 - `NODE_ENV=production`
+- `AUTH_SECRET` to a long random value used to sign login sessions
 - `VERCEL_FRONTEND_URL=https://YOUR-APP.vercel.app`
 - `CORS_ORIGINS=https://YOUR-APP.vercel.app` (optional; comma-separated additional origins)
 

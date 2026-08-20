@@ -6,11 +6,11 @@ import './styles.css';
 import './detail-styles.css';
 
 const apiBaseUrl = (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:3001' : '')).replace(/\/$/, '');
-const api = async (path, options) => { const response = await fetch(`${apiBaseUrl}${path}`, { headers: { 'Content-Type': 'application/json' }, ...options }); const body = response.status === 204 ? null : await response.json(); if (!response.ok) throw new Error(body?.error || 'Something went wrong.'); return body; };
+const api = async (path, options = {}) => { const token = typeof window !== 'undefined' ? window.localStorage.getItem('office-ledger-token') : ''; const response = await fetch(`${apiBaseUrl}${path}`, { ...options, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(options.headers || {}) } }); const body = response.status === 204 ? null : await response.json(); if (!response.ok) throw new Error(body?.error || 'Something went wrong.'); return body; };
 const money = (value) => `Rs. ${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const today = new Date().toISOString().slice(0, 10);
 
-function App() {
+function LedgerApp({ user, onSignOut }) {
   const [view, setView] = useState('dashboard'); const [employees, setEmployees] = useState([]); const [bills, setBills] = useState([]); const [selectedBill, setSelectedBill] = useState(null); const [month, setMonth] = useState(today.slice(0, 7)); const [range, setRange] = useState({ from: '', to: '' }); const [notice, setNotice] = useState(''); const [menuOpen, setMenuOpen] = useState(false);
   const loadEmployees = () => api('/api/employees').then(setEmployees).catch((e) => setNotice(e.message));
   const loadBills = () => api(`/api/bills?from=${range.from || '0000-01-01'}&to=${range.to || '9999-12-31'}`).then(setBills).catch((e) => setNotice(e.message));
@@ -19,7 +19,7 @@ function App() {
   const showBill = (bill) => { setSelectedBill(bill); setView('details'); };
   return <div className="app-shell">
     <aside className={menuOpen ? 'sidebar open' : 'sidebar'}><div className="brand"><div className="brand-mark"><Receipt size={20} /></div><div><strong>Office Ledger</strong><span>Daily expenses, simplified.</span></div></div><nav>{[['dashboard', Home, 'Dashboard'], ['employees', Users, 'Employees'], ['create', CirclePlus, 'Create bill'], ['history', ClipboardList, 'Bill history'], ['summary', Banknote, 'Monthly summary']].map(([key, Icon, label]) => <button className={view === key ? 'nav-item active' : 'nav-item'} onClick={() => go(key)} key={key}><Icon size={18} /><span>{label}</span>{view === key && <ChevronRight size={16} />}</button>)}</nav><div className="sidebar-note"><Coffee size={18} /><div><b>Keep it balanced</b><span>Every rupee accounted for.</span></div></div></aside>{menuOpen && <button className="sidebar-backdrop" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
-    <main className="main"><header className="topbar"><button className="mobile-menu" aria-label={menuOpen ? 'Close menu' : 'Open menu'} onClick={() => setMenuOpen((open) => !open)}><Menu size={20} /></button><div><span className="eyebrow">{view === 'dashboard' ? 'Good day' : 'Office Ledger'}</span><h1>{view === 'dashboard' ? 'Expense overview' : labels[view]}</h1></div><button className="primary compact" onClick={() => go('create')}><Plus size={17} /> New bill</button></header>
+    <main className="main"><header className="topbar"><button className="mobile-menu" aria-label={menuOpen ? 'Close menu' : 'Open menu'} onClick={() => setMenuOpen((open) => !open)}><Menu size={20} /></button><div><span className="eyebrow">{view === 'dashboard' ? 'Good day' : 'Office Ledger'}</span><h1>{view === 'dashboard' ? 'Expense overview' : labels[view]}</h1></div><div className="topbar-actions"><span className="account-email">{user.email}</span><button className="text-button" onClick={onSignOut}>Sign out</button><button className="primary compact" onClick={() => go('create')}><Plus size={17} /> New bill</button></div></header>
       {notice && <div className="notice"><span>{notice}</span><button onClick={() => setNotice('')}><X size={15} /></button></div>}
       {view === 'dashboard' && <Dashboard bills={bills} employees={employees} go={go} showBill={showBill} />}
       {view === 'employees' && <Employees employees={employees} refresh={loadEmployees} setNotice={setNotice} />}
@@ -76,6 +76,53 @@ function CreateBillWithPayer({ employees, onSaved, setNotice }) {
     <div className="form-block"><div className="block-heading"><div><p className="eyebrow">02 / Items</p><h3>What was purchased?</h3></div><button type="button" className="text-button" onClick={() => setItems((current) => [{ itemNumber: nextItemNumber.current++, name: '', amount: '', splitType: 'EVERYONE', consumerIds: [] }, ...current])}><Plus size={15} /> Add item</button></div>{items.map((item, index) => <ItemEditor key={item.itemNumber} item={item} index={index} employees={employees} participantIds={participantIds} updateItem={updateItem} remove={() => setItems((current) => current.filter((_, itemIndex) => itemIndex !== index))} />)}</div>
     <div className="form-actions"><button className="primary" type="submit" disabled={saving}>{saving ? 'Saving...' : 'Create bill'} <ChevronRight size={17} /></button></div>
   </form>;
+}
+
+function AuthScreen({ onAuthenticated }) {
+  const [mode, setMode] = useState('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setNotice('');
+    try {
+      const result = await api(`/api/auth/${mode}`, { method: 'POST', body: JSON.stringify({ email, password }) });
+      window.localStorage.setItem('office-ledger-token', result.token);
+      window.localStorage.setItem('office-ledger-user', JSON.stringify(result.user));
+      onAuthenticated(result);
+    } catch (error) {
+      setNotice(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <main className="auth-shell"><section className="auth-panel"><div className="brand auth-brand"><div className="brand-mark"><Receipt size={20} /></div><div><strong>Office Ledger</strong><span>Daily expenses, simplified.</span></div></div><p className="eyebrow">Private workspace</p><h1>{mode === 'login' ? 'Welcome back' : 'Create your workspace'}</h1><p className="auth-copy">{mode === 'login' ? 'Sign in to access your employees and bills.' : 'Your employees and bills will belong only to your account.'}</p>{notice && <div className="notice auth-notice">{notice}</div>}<form onSubmit={submit} className="auth-form"><div className="field"><label>Email</label><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required /></div><div className="field"><label>Password</label><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required /></div><button className="primary" type="submit" disabled={busy}>{busy ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}</button></form><button className="text-button auth-switch" type="button" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setNotice(''); }}>{mode === 'login' ? 'Need an account? Create one' : 'Already have an account? Sign in'}</button></section></main>;
+}
+
+const readStoredUser = () => {
+  try {
+    return JSON.parse(window.localStorage.getItem('office-ledger-user') || 'null');
+  } catch {
+    return null;
+  }
+};
+
+function App() {
+  const [session, setSession] = useState(() => {
+    const token = typeof window !== 'undefined' ? window.localStorage.getItem('office-ledger-token') : '';
+    const user = typeof window !== 'undefined' ? readStoredUser() : null;
+    return token ? { token, user } : null;
+  });
+  const signOut = () => {
+    window.localStorage.removeItem('office-ledger-token');
+    window.localStorage.removeItem('office-ledger-user');
+    setSession(null);
+  };
+  if (!session) return <AuthScreen onAuthenticated={setSession} />;
+  return <LedgerApp user={session.user || { email: 'Signed in' }} onSignOut={signOut} />;
 }
 
 createRoot(document.getElementById('root')).render(<App />);

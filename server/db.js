@@ -35,11 +35,20 @@ if (existsSync(runtimeDbPath)) {
 db.run('PRAGMA foreign_keys = ON');
 
 db.run(`
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    password_salt TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+
   CREATE TABLE IF NOT EXISTS employees (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     role TEXT DEFAULT 'Team member',
     active INTEGER NOT NULL DEFAULT 1,
+    user_id INTEGER REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -47,6 +56,7 @@ db.run(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     bill_date TEXT NOT NULL,
     hotel_name TEXT NOT NULL,
+    user_id INTEGER REFERENCES users(id),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -72,6 +82,19 @@ db.run(`
     PRIMARY KEY (item_id, employee_id)
   );
 `);
+
+for (const statement of [
+  'ALTER TABLE employees ADD COLUMN user_id INTEGER REFERENCES users(id)',
+  'ALTER TABLE bills ADD COLUMN user_id INTEGER REFERENCES users(id)'
+]) {
+  try {
+    db.run(statement);
+  } catch (error) {
+    if (!error.message.includes('duplicate column name')) {
+      throw error;
+    }
+  }
+}
 
 try {
   db.run(

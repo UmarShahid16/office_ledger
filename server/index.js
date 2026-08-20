@@ -2,6 +2,12 @@ import express from 'express';
 import cors from 'cors';
 import db from './db.js';
 import { calculateBill } from './calculations.js';
+import {
+  authenticateUser,
+  createToken,
+  createUser,
+  requireAuth
+} from './auth.js';
 
 const app = express();
 
@@ -13,15 +19,41 @@ app.use(express.json());
 
 const money = (cents) => cents / 100;
 
+// ==================== AUTHENTICATION ====================
+
+app.post('/api/auth/register', (req, res) => {
+  try {
+    const user = createUser(req.body.email, req.body.password);
+    res.status(201).json({ user, token: createToken(user) });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post('/api/auth/login', (req, res) => {
+  try {
+    const user = authenticateUser(req.body.email, req.body.password);
+    res.json({ user, token: createToken(user) });
+  } catch (error) {
+    res.status(401).json({ error: error.message });
+  }
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  res.json({ user: req.user });
+});
+
+app.use('/api', requireAuth);
+
 // ==================== EMPLOYEES ====================
 
-app.get('/api/employees', (_req, res) => {
+app.get('/api/employees', (req, res) => {
   res.json(
     db
       .prepare(
-        'SELECT * FROM employees WHERE active = 1 ORDER BY name'
+        'SELECT * FROM employees WHERE active = 1 AND user_id = ? ORDER BY name'
       )
-      .all()
+      .all(req.user.id)
   );
 });
 
@@ -38,15 +70,15 @@ app.post('/api/employees', (req, res) => {
 
     const result = db
       .prepare(
-        'INSERT INTO employees (name, role) VALUES (?, ?)'
+        'INSERT INTO employees (name, role, user_id) VALUES (?, ?, ?)'
       )
-      .run(name, role || 'Team member');
+      .run(name, role || 'Team member', req.user.id);
 
     const employee = db
       .prepare(
-        'SELECT * FROM employees WHERE id = ?'
+        'SELECT * FROM employees WHERE id = ? AND user_id = ?'
       )
-      .get(result.lastInsertRowid);
+      .get(result.lastInsertRowid, req.user.id);
 
     res.status(201).json(employee);
   } catch (error) {
@@ -61,19 +93,19 @@ app.post('/api/employees', (req, res) => {
 app.delete('/api/employees/:id', (req, res) => {
   db
     .prepare(
-      'UPDATE employees SET active = 0 WHERE id = ?'
+      'UPDATE employees SET active = 0 WHERE id = ? AND user_id = ?'
     )
-    .run(req.params.id);
+    .run(req.params.id, req.user.id);
 
   res.status(204).end();
 });
 
 // ==================== BILLS ====================
 
-function hydrateBill(id) {
+function hydrateBill(id, userId) {
   const bill = db
-    .prepare('SELECT * FROM bills WHERE id = ?')
-    .get(id);
+    .prepare('SELECT * FROM bills WHERE id = ? AND user_id = ?')
+    .get(id, userId);
 
   if (!bill) return null;
 
@@ -83,15 +115,15 @@ function hydrateBill(id) {
        FROM employees e
        JOIN bill_participants p
          ON p.employee_id = e.id
-       WHERE p.bill_id = ?
+       WHERE p.bill_id = ? AND e.user_id = ?
        ORDER BY e.name`
     )
-    .all(id);
+     .all(id, userId);
 
   const payer = bill.payer_id
     ? db
-        .prepare('SELECT * FROM employees WHERE id = ?')
-        .get(bill.payer_id)
+        .prepare('SELECT * FROM employees WHERE id = ? AND user_id = ?')
+        .get(bill.payer_id, userId)
     : null;
 
   const items = db
@@ -111,10 +143,10 @@ function hydrateBill(id) {
            FROM employees e
            JOIN item_consumers c
              ON c.employee_id = e.id
-           WHERE c.item_id = ?
+            WHERE c.item_id = ? AND e.user_id = ?
            ORDER BY e.name`
         )
-        .all(item.id)
+          .all(item.id, userId)
     }));
 
   const result = calculateBill(
@@ -159,17 +191,17 @@ app.get('/api/bills', (req, res) => {
     .prepare(
       `SELECT *
        FROM bills
-       WHERE bill_date BETWEEN ? AND ?
+       WHERE user_id = ? AND bill_date BETWEEN ? AND ?
        ORDER BY bill_date DESC, id DESC`
     )
-    .all(from, to)
-    .map((bill) => hydrateBill(bill.id));
+     .all(req.user.id, from, to)
+     .map((bill) => hydrateBill(bill.id, req.user.id));
 
   res.json(bills);
 });
 
 app.get('/api/bills/:id', (req, res) => {
-  const bill = hydrateBill(req.params.id);
+  const bill = hydrateBill(req.params.id, req.user.id);
 
   if (bill) {
     res.json(bill);
@@ -198,8 +230,10 @@ app.post('/api/bills', (req, res) => {
 
     const normalizedPayerId = Number(payerId);
     const payer = db
-      .prepare('SELECT * FROM employees WHERE id = ? AND active = 1')
-      .get(normalizedPayerId);
+      .prepare(
+        'SELECT * FROM employees WHERE id = ? AND user_id = ? AND active = 1'
+      )
+      .get(normalizedPayerId, req.user.id);
 
     if (!payer) {
       throw new Error('Select a valid employee who paid the bill.');
@@ -216,17 +250,30 @@ app.post('/api/bills', (req, res) => {
       (participantIds || []).map(Number)
     );
 
+    const participantIdsAsNumbers = (participantIds || []).map(Number);
+    const ownedParticipants = db
+      .prepare(
+        'SELECT id FROM employees WHERE user_id = ? AND active = 1'
+      )
+      .all(req.user.id)
+      .map((employee) => employee.id);
+
+    if (participantIdsAsNumbers.some((id) => !ownedParticipants.includes(id))) {
+      throw new Error('Select valid employees from your workspace.');
+    }
+
     const save = db.transaction(() => {
       const billId = db
         .prepare(
           `INSERT INTO bills
-           (bill_date, hotel_name, payer_id)
-           VALUES (?, ?, ?)`
+           (bill_date, hotel_name, payer_id, user_id)
+           VALUES (?, ?, ?, ?)`
         )
         .run(
           date,
           hotelName.trim(),
-          normalizedPayerId
+          normalizedPayerId,
+          req.user.id
         )
         .lastInsertRowid;
 
@@ -236,8 +283,7 @@ app.post('/api/bills', (req, res) => {
          VALUES (?, ?)`
       );
 
-      participantIds
-        .map(Number)
+      participantIdsAsNumbers
         .forEach((employeeId) => {
           participantInsert.run(
             billId,
@@ -278,7 +324,7 @@ app.post('/api/bills', (req, res) => {
     })();
 
     res.status(201).json(
-      hydrateBill(save)
+      hydrateBill(save, req.user.id)
     );
 
   } catch (error) {
@@ -300,10 +346,10 @@ app.get('/api/summary/monthly', (req, res) => {
 
   const bills = db
     .prepare(
-      'SELECT id FROM bills WHERE bill_date LIKE ?'
+      'SELECT id FROM bills WHERE user_id = ? AND bill_date LIKE ?'
     )
-    .all(`${month}%`)
-    .map((b) => hydrateBill(b.id));
+    .all(req.user.id, `${month}%`)
+    .map((b) => hydrateBill(b.id, req.user.id));
 
   const totals = {};
 
