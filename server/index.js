@@ -5,7 +5,7 @@ import { calculateBill } from './calculations.js';
 
 const app = express();
 const allowedOrigins = new Set([
-  'https://officeledger-eosin.vercel.app',
+  'http://localhost:5173',
   ...(process.env.CORS_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean),
   process.env.VERCEL_FRONTEND_URL
 ].filter(Boolean));
