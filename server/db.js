@@ -73,6 +73,16 @@ db.run(`
   );
 `);
 
+try {
+  db.run(
+    'ALTER TABLE bills ADD COLUMN payer_id INTEGER REFERENCES employees(id)'
+  );
+} catch (error) {
+  if (!error.message.includes('duplicate column name')) {
+    throw error;
+  }
+}
+
 const save = () => {
   writeFileSync(runtimeDbPath, Buffer.from(db.export()));
 };

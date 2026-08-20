@@ -88,6 +88,12 @@ function hydrateBill(id) {
     )
     .all(id);
 
+  const payer = bill.payer_id
+    ? db
+        .prepare('SELECT * FROM employees WHERE id = ?')
+        .get(bill.payer_id)
+    : null;
+
   const items = db
     .prepare(
       `SELECT *
@@ -124,6 +130,7 @@ function hydrateBill(id) {
     ...bill,
     total: money(result.totalCents),
     participants,
+    payer,
 
     items: result.items.map((item, index) => ({
       ...items[index],
@@ -178,14 +185,24 @@ app.post('/api/bills', (req, res) => {
     const {
       date,
       hotelName,
+      payerId,
       participantIds,
       items
     } = req.body;
 
-    if (!date || !String(hotelName || '').trim()) {
+    if (!date || !String(hotelName || '').trim() || !payerId) {
       throw new Error(
-        'Date and hotel name are required.'
+        'Date, hotel name, and payer are required.'
       );
+    }
+
+    const normalizedPayerId = Number(payerId);
+    const payer = db
+      .prepare('SELECT * FROM employees WHERE id = ? AND active = 1')
+      .get(normalizedPayerId);
+
+    if (!payer) {
+      throw new Error('Select a valid employee who paid the bill.');
     }
 
     const normalizedItems = (items || []).map((item) => ({
@@ -203,12 +220,13 @@ app.post('/api/bills', (req, res) => {
       const billId = db
         .prepare(
           `INSERT INTO bills
-           (bill_date, hotel_name)
-           VALUES (?, ?)`
+           (bill_date, hotel_name, payer_id)
+           VALUES (?, ?, ?)`
         )
         .run(
           date,
-          hotelName.trim()
+          hotelName.trim(),
+          normalizedPayerId
         )
         .lastInsertRowid;
 
